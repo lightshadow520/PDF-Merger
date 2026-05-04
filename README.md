@@ -1,37 +1,47 @@
-# PDF Merger - 跨平台 PDF 合并工具
+# PDF Merger - PDF 合并工具
 
-一个简单的跨平台 GUI 工具，用于合并多个 PDF 文件。支持 **Windows**、**macOS** 和 **Linux**。
+跨平台 PDF 合并工具，支持 Windows / macOS / Linux。
 
 ## 功能
 
 - 选择单个或多个 PDF 文件
-- 选择一个文件夹，自动扫描其中所有 PDF
-- **拖放** PDF 文件到窗口即可添加
-- 上下调整合并顺序
+- 选择文件夹，自动扫描所有 PDF
+- 勾选/取消勾选需要合并的文件
 - 一键合并为单个 PDF
 
-## 安装
+## 快速开始
+
+### 方式一：直接运行
+
+1. 下载 `dist/PDFMerger.exe`
+2. 双击运行
+
+### 方式二：Python 源码运行
 
 ```bash
-git clone https://github.com/你的用户名/PDF-Merger.git
-cd PDF-Merger
-pip install -r requirements.txt
-```
-
-## 使用
-
-```bash
+pip install PyPDF2
 python main.py
 ```
 
-## 打包为可执行文件
+### 方式三：自行打包
 
 ```bash
-pip install pyinstaller
-pyinstaller --onefile --windowed --name "PDF合并工具" main.py
+pip install PyPDF2 pyinstaller
+pyinstaller --onefile --windowed --name PDFMerger --add-data icon.ico:. --hidden-import PyPDF2 --hidden-import tkinter main.py
 ```
 
-打包后，`dist/` 目录下会生成可直接运行的程序。
+或直接双击 `build.bat` 自动打包。
+
+## 项目结构
+
+```
+PDF-Merger/
+├── main.py           # 主程序
+├── build.bat         # Windows 打包脚本
+├── requirements.txt  # Python 依赖
+├── icon.ico          # 程序图标
+└── dist/             # 打包输出
+```
 
 ## 许可证
 

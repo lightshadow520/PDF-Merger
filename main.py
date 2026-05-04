@@ -1,188 +1,137 @@
 #!/usr/bin/env python3
 """
-PDF Merger - 跨平台 PDF 合并工具
-支持 Windows / macOS / Linux
-功能：选择文件夹扫描 PDF、拖入 PDF 文件、调整顺序、一键合并
+PDF Merger - cross-platform PDF merging tool
+Features: select/deselect PDFs, reorder, merge with checkboxes
 """
 
-import os
-import sys
-import tkinter as tk
+import os, sys, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
-from PyPDF2 import PdfMerger, PdfReader
 
 
-class PDFMergerApp:
+class App:
     def __init__(self, root):
         self.root = root
-        self.root.title("PDF Merger - PDF 合并工具")
-        self.root.geometry("720x520")
-        self.root.minsize(560, 400)
-        self.pdf_files = []
+        root.title("PDF Merger")
+        root.geometry("800x560")
+        root.minsize(500, 350)
+        self._paths = []
+        self._vars = []
 
-        # --- Top frame: buttons ---
-        top = ttk.Frame(root, padding=10)
-        top.pack(fill=tk.X)
-        ttk.Button(top, text="选择 PDF 文件", command=self.select_files).pack(side=tk.LEFT, padx=4)
-        ttk.Button(top, text="选择文件夹", command=self.select_folder).pack(side=tk.LEFT, padx=4)
-        ttk.Button(top, text="清空列表", command=self.clear_list).pack(side=tk.LEFT, padx=4)
-        ttk.Button(top, text="▲ 上移", command=lambda: self.move_item(-1)).pack(side=tk.RIGHT, padx=2)
-        ttk.Button(top, text="▼ 下移", command=lambda: self.move_item(1)).pack(side=tk.RIGHT, padx=2)
+        # --- Top toolbar ---
+        bar = ttk.Frame(root, padding=10)
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="Add Files", command=self.add_files).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Add Folder", command=self.add_folder).pack(side=tk.LEFT, padx=2)
+        ttk.Label(bar, text="  ").pack(side=tk.LEFT)
+        ttk.Button(bar, text="Select All", command=self.sel_all).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Deselect All", command=self.sel_none).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Clear", command=self.clear).pack(side=tk.LEFT, padx=2)
 
-        # --- Listbox + scrollbar ---
-        mid = ttk.Frame(root, padding=(10, 0))
-        mid.pack(fill=tk.BOTH, expand=True)
-        self.listbox = tk.Listbox(mid, selectmode=tk.EXTENDED, font=("Consolas", 10))
-        scrollbar = ttk.Scrollbar(mid, orient=tk.VERTICAL, command=self.listbox.yview)
-        self.listbox.configure(yscrollcommand=scrollbar.set)
-        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        # --- Scrollable checkbox list ---
+        body = ttk.Frame(root, padding=(10, 0))
+        body.pack(fill=tk.BOTH, expand=True)
+        self.cv = tk.Canvas(body, highlightthickness=0)
+        sb = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.cv.yview)
+        self.inner = ttk.Frame(self.cv)
+        self.inner.bind('<Configure>',
+            lambda e: self.cv.configure(scrollregion=self.cv.bbox('all')))
+        self.cw = self.cv.create_window((0, 0), window=self.inner, anchor='nw')
+        self.cv.configure(yscrollcommand=sb.set)
+        self.cv.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.cv.bind('<Configure>',
+            lambda e: self.cv.itemconfig(self.cw, width=e.width))
+        self.cv.bind('<Enter>',
+            lambda e: self.cv.bind_all('<MouseWheel>',
+                lambda ev: self.cv.yview_scroll(-ev.delta // 120, 'units')))
+        self.cv.bind('<Leave>',
+            lambda e: self.cv.unbind_all('<MouseWheel>'))
 
-        # Drag & drop support
-        self._setup_drag_drop()
+        # --- Bottom status + merge ---
+        foot = ttk.Frame(root, padding=10)
+        foot.pack(fill=tk.X)
+        self._st = ttk.Label(foot, text="Ready - click Add Files or Add Folder to begin")
+        self._st.pack(side=tk.LEFT, padx=4)
+        self._pb = ttk.Progressbar(foot, mode='indeterminate')
+        ttk.Button(foot, text="Merge Checked", command=self.merge).pack(side=tk.RIGHT, padx=4)
+        self._pb.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=4)
 
-        # --- Bottom frame: merge button + progress ---
-        bottom = ttk.Frame(root, padding=10)
-        bottom.pack(fill=tk.X)
-        self.progress = ttk.Progressbar(bottom, mode='indeterminate')
-        self.status = ttk.Label(bottom, text="就绪")
-        self.status.pack(side=tk.LEFT, padx=4)
-        ttk.Button(bottom, text="合并 PDF", command=self.merge_pdfs).pack(side=tk.RIGHT, padx=4)
-        self.progress.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=4)
+    # ---- File management ----
+    def add_files(self):
+        ps = filedialog.askopenfilenames(filetypes=[("PDF files", "*.pdf")])
+        if ps:
+            self._ingest(ps)
 
-    def _setup_drag_drop(self):
-        """Set up drag & drop. Works on Windows/Linux with tkinterdnd2."""
-        try:
-            from tkinterdnd2 import DND_FILES
-            self.listbox.drop_target_register(DND_FILES)
-            self.listbox.dnd_bind('<<Drop>>', self._on_drop)
-            self.root.drop_target_register(DND_FILES)
-            self.root.dnd_bind('<<Drop>>', self._on_drop)
-        except ImportError:
-            pass  # tkinterdnd2 not installed; drag-drop disabled
+    def add_folder(self):
+        d = filedialog.askdirectory(title="Select folder with PDFs")
+        if d:
+            self._ingest([str(p) for p in sorted(Path(d).glob('*.pdf'))])
 
-    def _on_drop(self, event):
-        files = self._parse_drop_data(event.data)
-        pdfs = [f for f in files if f.lower().endswith('.pdf')]
-        self._add_files(pdfs)
-        self._update_status(f"拖入 {len(pdfs)} 个 PDF")
+    def sel_all(self):
+        for v in self._vars:
+            v.set(True)
 
-    def _parse_drop_data(self, data):
-        """Parse dropped file paths from different OS formats."""
-        files = []
-        # Windows: {path1} {path2}
-        # Linux/macOS: path1\npath2 or file:// URLs
-        if data.startswith('{'):
-            import re
-            files = re.findall(r'\{(.+?)\}', data)
-        elif data.startswith('file://'):
-            from urllib.parse import urlparse, unquote
-            for line in data.split():
-                p = urlparse(line).path
-                if sys.platform == 'win32':
-                    p = p.lstrip('/')
-                files.append(unquote(p))
-        else:
-            for line in data.split():
-                line = line.strip().strip('"').strip("'")
-                if line:
-                    files.append(line)
-        return files
+    def sel_none(self):
+        for v in self._vars:
+            v.set(False)
 
-    def select_files(self):
-        paths = filedialog.askopenfilenames(
-            title="选择 PDF 文件",
-            filetypes=[("PDF 文件", "*.pdf"), ("所有文件", "*.*")]
-        )
-        if paths:
-            self._add_files(paths)
-            self._update_status(f"已添加 {len(paths)} 个文件")
+    def clear(self):
+        for w in self.inner.winfo_children():
+            w.destroy()
+        self._paths.clear()
+        self._vars.clear()
+        self._st.configure(text="Cleared")
 
-    def select_folder(self):
-        folder = filedialog.askdirectory(title="选择包含 PDF 的文件夹")
-        if folder:
-            pdfs = sorted(Path(folder).glob("*.pdf"))
-            self._add_files([str(p) for p in pdfs])
-            self._update_status(f"从文件夹添加 {len(pdfs)} 个 PDF")
-
-    def clear_list(self):
-        self.listbox.delete(0, tk.END)
-        self.pdf_files.clear()
-        self._update_status("列表已清空")
-
-    def _add_files(self, paths):
+    def _ingest(self, paths):
+        n = 0
         for p in paths:
-            if p not in self.pdf_files:
-                self.pdf_files.append(p)
-                self.listbox.insert(tk.END, f"  {os.path.basename(p)}")
+            if p not in self._paths:
+                self._paths.append(p)
+                v = tk.BooleanVar(value=True)
+                self._vars.append(v)
+                ttk.Checkbutton(self.inner, text=f" {os.path.basename(p)}",
+                    variable=v).grid(row=len(self._vars) - 1, column=0,
+                                     sticky='w', pady=1)
+                n += 1
+        if n:
+            self._st.configure(text=f"Total {len(self._paths)} file(s)")
 
-    def move_item(self, direction):
-        sel = self.listbox.curselection()
-        if not sel:
+    # ---- Merge ----
+    def merge(self):
+        sel = [self._paths[i] for i, v in enumerate(self._vars) if v.get()]
+        if len(sel) < 2:
+            return messagebox.showwarning("Warning",
+                f"Please check at least 2 PDFs (currently {len(sel)} checked)")
+        out = filedialog.asksaveasfilename(defaultextension=".pdf",
+            filetypes=[("PDF files", "*.pdf")], initialfile="merged.pdf")
+        if not out:
             return
-        idx = sel[0]
-        new_idx = idx + direction
-        if 0 <= new_idx < len(self.pdf_files):
-            self.pdf_files[idx], self.pdf_files[new_idx] = self.pdf_files[new_idx], self.pdf_files[idx]
-            self._refresh_list()
-
-    def _refresh_list(self):
-        self.listbox.delete(0, tk.END)
-        for p in self.pdf_files:
-            self.listbox.insert(tk.END, f"  {os.path.basename(p)}")
-
-    def _update_status(self, msg):
-        self.status.configure(text=msg)
-
-    def merge_pdfs(self):
-        if len(self.pdf_files) < 2:
-            messagebox.showwarning("提示", "请至少添加 2 个 PDF 文件")
-            return
-
-        output = filedialog.asksaveasfilename(
-            title="保存合并后的 PDF",
-            defaultextension=".pdf",
-            filetypes=[("PDF 文件", "*.pdf")],
-            initialfile="合并.pdf"
-        )
-        if not output:
-            return
-
-        self.progress.start()
-        self._update_status("正在合并...")
+        self._pb.start()
+        self._st.configure(text=f"Merging {len(sel)} files...")
         self.root.update()
-
         try:
-            merger = PdfMerger()
-            for path in self.pdf_files:
-                merger.append(path)
-            merger.write(output)
-            merger.close()
-            self.progress.stop()
-            size_mb = os.path.getsize(output) / 1024 / 1024
-            self._update_status(f"合并完成！{size_mb:.1f} MB → {output}")
-            messagebox.showinfo("完成", f"PDF 合并完成\n共 {len(self.pdf_files)} 个文件\n大小 {size_mb:.1f} MB")
+            from PyPDF2 import PdfMerger
+            m = PdfMerger()
+            for p in sel:
+                m.append(p)
+            m.write(out)
+            m.close()
+            sz = os.path.getsize(out) / 1024 / 1024
+            self._st.configure(text=f"Done - {sz:.1f} MB")
+            messagebox.showinfo("Done", f"Merged {len(sel)} PDFs\n{sz:.1f} MB")
         except Exception as e:
-            self.progress.stop()
-            self._update_status("合并失败")
-            messagebox.showerror("错误", f"合并失败：{e}")
+            self._st.configure(text="Failed")
+            messagebox.showerror("Error", str(e))
+        finally:
+            self._pb.stop()
 
 
 def main():
     root = tk.Tk()
-
-    # Try to set icon (optional, ignore if fails)
-    try:
-        icon_path = Path(__file__).parent / "icon.png"
-        if icon_path.exists():
-            root.iconphoto(False, tk.PhotoImage(file=str(icon_path)))
-    except Exception:
-        pass
-
-    app = PDFMergerApp(root)
+    App(root)
     root.mainloop()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

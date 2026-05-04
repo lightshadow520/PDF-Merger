@@ -1,14 +1,31 @@
 @echo off
-chcp 65001 >nul
+title PDF Merger - Build
+
+set PYTHON=C:\Users\polestar\AppData\Local\Programs\Python\Python313\python.exe
+
 echo ============================================
-echo   PDF Merger - 打包为 Windows 可执行文件
+echo   PDF Merger - Build Windows EXE
 echo ============================================
 echo.
-echo [1/2] 安装依赖...
-pip install -r requirements.txt pyinstaller
+
+echo [1/3] Installing dependencies...
+%PYTHON% -m pip install PyPDF2 pyinstaller -q
+echo Done.
+
+echo [2/3] Cleaning...
+if exist dist rmdir /s /q dist
+if exist build rmdir /s /q build
+
+echo [3/3] Building...
+%PYTHON% -m PyInstaller --onefile --windowed --clean --name PDFMerger --add-data icon.ico:. --hidden-import PyPDF2 --hidden-import tkinter main.py
+
 echo.
-echo [2/2] 打包中...
-pyinstaller --onefile --windowed --name "PDF合并工具" --add-data "requirements.txt;." main.py
-echo.
-echo 打包完成！文件在 dist\ 目录下
+if exist "dist\PDFMerger.exe" (
+    echo ============================================
+    echo   BUILD SUCCESS
+    for %%A in ("dist\PDFMerger.exe") do echo   File: dist\PDFMerger.exe  Size: %%~zA bytes
+    echo ============================================
+) else (
+    echo ERROR: Build failed.
+)
 pause
